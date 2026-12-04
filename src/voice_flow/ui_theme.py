@@ -6,7 +6,16 @@ from dataclasses import dataclass
 from typing import Optional
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QMouseEvent, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontDatabase,
+    QFontMetrics,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -22,10 +31,71 @@ from PySide6.QtWidgets import (
 
 from .types import AppState
 
-FONT_FAMILY = "Microsoft YaHei UI"
-FONT_STACK = '"Microsoft YaHei UI", "Segoe UI", "PingFang SC", sans-serif'
+FONT_FAMILY = "Noto Sans SC"
+FONT_STACK = '"Segoe UI Variable Text", "Noto Sans SC", "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Microsoft YaHei UI", sans-serif'
+DISPLAY_FONT_STACK = '"DIN Next LT Pro", "Segoe UI Variable Display", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif'
 MONO_FONT_FAMILY = "Cascadia Mono"
-MONO_FONT_STACK = '"Cascadia Mono", "Consolas", monospace'
+MONO_FONT_STACK = '"Cascadia Mono", "JetBrains Mono", "Consolas", monospace'
+
+_UI_FAMILIES_CACHE: Optional[list[str]] = None
+_DISPLAY_FAMILIES_CACHE: Optional[list[str]] = None
+_MONO_FAMILIES_CACHE: Optional[list[str]] = None
+
+
+def _pick_available_families(candidates: tuple[str, ...]) -> list[str]:
+    """按优先级筛选当前系统已安装的字体族，确保无缺失回退。"""
+    try:
+        installed = set(QFontDatabase.families())
+    except Exception:
+        return list(candidates)
+    found = [f for f in candidates if f in installed]
+    return found if found else list(candidates)
+
+
+def get_ui_font_families() -> list[str]:
+    global _UI_FAMILIES_CACHE
+    if _UI_FAMILIES_CACHE is None:
+        _UI_FAMILIES_CACHE = _pick_available_families(
+            (
+                "Segoe UI Variable Text",
+                "Noto Sans SC",
+                "HarmonyOS Sans SC",
+                "MiSans",
+                "PingFang SC",
+                "Microsoft YaHei UI",
+            )
+        )
+    return list(_UI_FAMILIES_CACHE)
+
+
+def get_display_font_families() -> list[str]:
+    global _DISPLAY_FAMILIES_CACHE
+    if _DISPLAY_FAMILIES_CACHE is None:
+        _DISPLAY_FAMILIES_CACHE = _pick_available_families(
+            (
+                "DIN Next LT Pro",
+                "Segoe UI Variable Display",
+                "Noto Sans SC",
+                "HarmonyOS Sans SC",
+                "PingFang SC",
+                "Microsoft YaHei UI",
+            )
+        )
+    return list(_DISPLAY_FAMILIES_CACHE)
+
+
+def get_mono_font_families() -> list[str]:
+    global _MONO_FAMILIES_CACHE
+    if _MONO_FAMILIES_CACHE is None:
+        _MONO_FAMILIES_CACHE = _pick_available_families(
+            ("Cascadia Mono", "JetBrains Mono", "Consolas")
+        )
+    return list(_MONO_FAMILIES_CACHE)
+
+
+def _format_qss_stack(families: list[str], generic: str) -> str:
+    quoted = ", ".join(f'"{f}"' for f in families)
+    return f"{quoted}, {generic}" if quoted else generic
 
 
 @dataclass(frozen=True)
@@ -98,86 +168,125 @@ TRAY_COLOR_PAUSED = "#94A3B8"
 TRAY_COLOR_ERROR = "#EF4444"
 
 
-def make_font(point_size: int = 10, bold: bool = False, weight: Optional[QFont.Weight] = None) -> QFont:
-    """构造优先使用 Microsoft YaHei UI 的字体，避免 Windows 中文锯齿或回退丑字体。"""
-    font = QFont(FONT_FAMILY, point_size)
+def make_font(
+    point_size: int = 10,
+    bold: bool = False,
+    weight: Optional[QFont.Weight] = None,
+    letter_spacing: float = 0.0,
+) -> QFont:
+    """构造高定现代中英文混排无衬线字体（英文 Segoe UI Variable + 中文思源黑体 Noto Sans SC，精准 Medium 字重）。"""
+    families = get_ui_font_families()
+    font = QFont(families[0], point_size)
+    font.setFamilies(families)
     if weight is not None:
         font.setWeight(weight)
     elif bold:
-        font.setWeight(QFont.Weight.DemiBold)
+        # 思源黑体与 Segoe UI Variable 用 Medium (500) 呈现最修长克制的标题质感，避免 Windows 700 粗体发钝
+        font.setWeight(QFont.Weight.Medium)
     else:
         font.setWeight(QFont.Weight.Normal)
+    if letter_spacing:
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, letter_spacing)
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
     return font
 
 
-def make_mono_font(point_size: int = 9, bold: bool = False, weight: Optional[QFont.Weight] = None) -> QFont:
-    """构造等宽字体（耗时毫秒 / 键帽 / 模型 ID / Base URL 专用）。"""
-    font = QFont(MONO_FONT_FAMILY, point_size)
+def make_display_font(
+    point_size: int = 18,
+    weight: QFont.Weight = QFont.Weight.Medium,
+    letter_spacing: float = -0.3,
+) -> QFont:
+    """构造工业设计感展示与数字指标字体（拉丁/数字 DIN Next LT Pro + 中文思源黑体 Noto Sans SC）。"""
+    families = get_display_font_families()
+    font = QFont(families[0], point_size)
+    font.setFamilies(families)
+    font.setWeight(weight)
+    if letter_spacing:
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, letter_spacing)
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+    return font
+
+
+def make_mono_font(
+    point_size: int = 9,
+    bold: bool = False,
+    weight: Optional[QFont.Weight] = None,
+) -> QFont:
+    """构造纤细雅致的等宽字体（耗时毫秒 / 键帽 / 模型 ID / Base URL 专用）。"""
+    families = get_mono_font_families()
+    font = QFont(families[0], point_size)
+    font.setFamilies(families)
     font.setStyleHint(QFont.StyleHint.Monospace)
     if weight is not None:
         font.setWeight(weight)
     elif bold:
-        font.setWeight(QFont.Weight.DemiBold)
+        font.setWeight(QFont.Weight.Medium)
     else:
         font.setWeight(QFont.Weight.Normal)
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
     return font
 
 
 @dataclass(frozen=True)
 class StudioTokens:
-    """Voice Flow CN Studio v2.0 声学工作台设计令牌（曜石黑侧栏 + 清爽白灰工作区）。"""
+    """Voice Flow CN Studio 极简轻奢声学工作室令牌（统一浅色建筑感：珠光浅灰侧栏 + 纯白画布 + 黑曜石主交互）。"""
 
-    # 左侧深邃曜石黑导航栏
-    sidebar_bg: str = "#0F141E"
-    sidebar_border: str = "#1E2636"
-    sidebar_hover: str = "#182132"
-    sidebar_active: str = "#1C2942"
-    sidebar_dock_bg: str = "#151C2A"
-    sidebar_dock_border: str = "#243047"
-    sidebar_text: str = "#F1F5F9"
-    sidebar_text_muted: str = "#8B99B0"
+    # 左侧珠光浅灰导航栏（轻盈通透、与纯白工作区融为一体）
+    sidebar_bg: str = "#F5F6F8"
+    sidebar_border: str = "#E8EBF0"
+    sidebar_hover: str = "#ECEFF4"
+    sidebar_active: str = "#FFFFFF"
+    sidebar_dock_bg: str = "#FFFFFF"
+    sidebar_dock_border: str = "#E6E9EF"
+    sidebar_text: str = "#14171F"
+    sidebar_text_muted: str = "#6B7280"
 
-    # 右侧清爽工作区
-    canvas_bg: str = "#F6F7F9"
+    # 右侧纯白建筑画布
+    canvas_bg: str = "#FFFFFF"
     card_bg: str = "#FFFFFF"
-    subtle_bg: str = "#F1F4F8"
+    subtle_bg: str = "#F7F8FA"
     input_bg: str = "#FFFFFF"
-    card_border: str = "#E5E7EB"
-    input_border: str = "#D1D5DB"
-    border_hover: str = "#9CA3AF"
+    card_border: str = "#EAEDF2"
+    input_border: str = "#DCE1E8"
+    border_hover: str = "#B8C0CC"
 
-    text_primary: str = "#111827"
-    text_secondary: str = "#4B5563"
-    text_muted: str = "#6B7280"
+    text_primary: str = "#14171F"
+    text_secondary: str = "#525B6C"
+    text_muted: str = "#8A93A5"
 
-    # 克制三色系：钴蓝 / 翡翠绿 / 暖琥珀
-    accent: str = "#2563EB"
-    accent_hover: str = "#1D4ED8"
-    accent_pressed: str = "#1E40AF"
-    accent_soft: str = "#EFF6FF"
-    accent_border: str = "#BFDBFE"
+    # 克制三色系：黑曜石主色 / 精准钴蓝（AI 排版）/ 翡翠青（声学识别）
+    ink: str = "#14171F"
+    ink_hover: str = "#262B38"
+    ink_pressed: str = "#0B0D12"
 
-    emerald: str = "#10B981"
-    emerald_soft: str = "#ECFDF5"
-    emerald_border: str = "#A7F3D0"
-    emerald_text: str = "#047857"
+    accent: str = "#2F5BFF"
+    accent_hover: str = "#2348D6"
+    accent_pressed: str = "#1D3BB3"
+    accent_soft: str = "#F2F5FF"
+    accent_border: str = "#D4DFFE"
+
+    emerald: str = "#0D9488"
+    emerald_soft: str = "#F0FDFA"
+    emerald_border: str = "#CCFBF1"
+    emerald_text: str = "#0F766E"
 
     amber: str = "#D97706"
     amber_soft: str = "#FFFBEB"
     amber_border: str = "#FDE68A"
     amber_text: str = "#B45309"
 
-    danger: str = "#DC2626"
-    danger_hover: str = "#B91C1C"
-    danger_soft: str = "#FEF2F2"
-    danger_border: str = "#FECACA"
-    danger_text: str = "#B91C1C"
+    danger: str = "#E11D48"
+    danger_hover: str = "#BE123C"
+    danger_soft: str = "#FFF1F2"
+    danger_border: str = "#FECDD3"
+    danger_text: str = "#BE123C"
 
-    # 试说测速台深色声学条
-    console_bg: str = "#111827"
-    console_border: str = "#1F2937"
+    # 试说声学控制台（柔和轻盈陶瓷灰面板）
+    console_bg: str = "#F7F8FA"
+    console_border: str = "#E8EBF0"
 
 
 STUDIO_THEME = StudioTokens()
@@ -901,22 +1010,25 @@ class SelectionCard(QFrame):
 
 
 def build_studio_qss() -> str:
-    """构建 Voice Flow CN Studio v2.0 声学工作台 QSS（曜石黑导航栏 + 洁净工作区）。"""
+    """构建 Voice Flow CN Studio 极简建筑感 QSS（珠光浅灰侧栏 + 纯白宽裕工作区 + 思源黑体/DIN 精致字体体系）。"""
     s = STUDIO_THEME
+    ui_stack = _format_qss_stack(get_ui_font_families(), "sans-serif")
+    display_stack = _format_qss_stack(get_display_font_families(), "sans-serif")
+    mono_stack = _format_qss_stack(get_mono_font_families(), "monospace")
     return f"""
     QMainWindow#StudioMainWindow {{
         background-color: {s.canvas_bg};
         color: {s.text_primary};
-        font-family: {FONT_STACK};
+        font-family: {ui_stack};
         font-size: 13px;
     }}
 
     QWidget {{
-        font-family: {FONT_STACK};
+        font-family: {ui_stack};
         color: {s.text_primary};
     }}
 
-    /* 左侧曜石黑导航栏 */
+    /* 左侧珠光浅灰导航栏 */
     QFrame#StudioSidebar {{
         background-color: {s.sidebar_bg};
         border-right: 1px solid {s.sidebar_border};
@@ -930,60 +1042,61 @@ def build_studio_qss() -> str:
     QLabel[studioRailSub="true"] {{
         color: {s.sidebar_text_muted};
         font-size: 11px;
+        font-weight: 400;
         background: transparent;
     }}
 
     QPushButton[studioNav="true"] {{
         text-align: left;
-        padding: 10px 14px;
-        border-radius: 8px;
+        padding: 9px 12px;
+        border-radius: 9px;
         border: 1px solid transparent;
         background-color: transparent;
-        color: {s.sidebar_text_muted};
+        color: {s.text_secondary};
         font-size: 13px;
-        font-weight: 500;
+        font-weight: 400;
     }}
 
     QPushButton[studioNav="true"]:hover {{
         background-color: {s.sidebar_hover};
-        color: {s.sidebar_text};
+        color: {s.text_primary};
     }}
 
     QPushButton[studioNav="true"][active="true"] {{
         background-color: {s.sidebar_active};
-        color: #FFFFFF;
-        border: 1px solid #2B3E63;
-        font-weight: 600;
+        color: {s.text_primary};
+        border: 1px solid {s.sidebar_dock_border};
+        font-weight: 500;
     }}
 
     QFrame#SidebarDock {{
         background-color: {s.sidebar_dock_bg};
         border: 1px solid {s.sidebar_dock_border};
-        border-radius: 10px;
+        border-radius: 12px;
     }}
 
     QPushButton[dockToggle="true"] {{
-        background-color: #1E293B;
-        color: #E2E8F0;
-        border: 1px solid #334155;
-        border-radius: 7px;
+        background-color: {s.subtle_bg};
+        color: {s.text_primary};
+        border: 1px solid {s.card_border};
+        border-radius: 8px;
         padding: 6px 10px;
         font-size: 12px;
-        font-weight: 600;
+        font-weight: 500;
     }}
 
     QPushButton[dockToggle="true"]:hover {{
-        background-color: #283548;
-        border-color: #475569;
+        background-color: {s.sidebar_hover};
+        border-color: {s.input_border};
     }}
 
     QPushButton[dockToggle="true"][paused="true"] {{
-        background-color: #422006;
-        color: #FCD34D;
-        border-color: #92400E;
+        background-color: {s.amber_soft};
+        color: {s.amber_text};
+        border-color: {s.amber_border};
     }}
 
-    /* 右侧主工作区 */
+    /* 右侧纯白主工作区 */
     QScrollArea {{
         border: none;
         background-color: {s.canvas_bg};
@@ -996,63 +1109,108 @@ def build_studio_qss() -> str:
     QFrame[card="true"] {{
         background-color: {s.card_bg};
         border: 1px solid {s.card_border};
-        border-radius: 12px;
+        border-radius: 14px;
+    }}
+
+    QFrame[surface="quiet"] {{
+        background-color: {s.subtle_bg};
+        border: 1px solid {s.card_border};
+        border-radius: 14px;
     }}
 
     QFrame[heroConsole="true"] {{
         background-color: {s.console_bg};
         border: 1px solid {s.console_border};
-        border-radius: 11px;
+        border-radius: 12px;
+    }}
+
+    QFrame[heroConsole="true"][recording="true"] {{
+        background-color: #14171F;
+        border: 1px solid #262D3D;
+        border-radius: 12px;
+    }}
+
+    QFrame[segmentTrack="true"] {{
+        background-color: #F2F4F7;
+        border: 1px solid #E6E9EF;
+        border-radius: 10px;
+    }}
+
+    QPushButton[segmentBtn="true"] {{
+        background-color: transparent;
+        color: {s.text_secondary};
+        border: 1px solid transparent;
+        border-radius: 7px;
+        padding: 5px 12px;
+        font-size: 12px;
+        font-weight: 400;
+        min-height: 18px;
+    }}
+
+    QPushButton[segmentBtn="true"]:hover {{
+        color: {s.text_primary};
+    }}
+
+    QPushButton[segmentBtn="true"][selected="true"] {{
+        background-color: #FFFFFF;
+        color: {s.text_primary};
+        border: 1px solid #E2E6ED;
+        font-weight: 500;
     }}
 
     QFrame[statTile="true"] {{
-        background-color: {s.card_bg};
+        background-color: {s.subtle_bg};
         border: 1px solid {s.card_border};
-        border-radius: 11px;
+        border-radius: 12px;
     }}
 
     QLabel[pageTitle="true"] {{
-        font-size: 21px;
-        font-weight: 700;
+        font-family: {display_stack};
+        font-size: 24px;
+        font-weight: 500;
+        letter-spacing: -0.3px;
         color: {s.text_primary};
         background: transparent;
     }}
 
     QLabel[pageSubtitle="true"] {{
         font-size: 13px;
-        color: {s.text_secondary};
+        font-weight: 400;
+        color: {s.text_muted};
         background: transparent;
     }}
 
     QLabel[cardTitle="true"] {{
         font-size: 14px;
-        font-weight: 600;
+        font-weight: 500;
+        letter-spacing: -0.1px;
         color: {s.text_primary};
         background: transparent;
     }}
 
     QLabel[fieldLabel="true"] {{
         font-size: 13px;
-        font-weight: 500;
-        color: {s.text_primary};
+        font-weight: 400;
+        color: {s.text_secondary};
         background: transparent;
     }}
 
     QLabel[hintText="true"] {{
         font-size: 12px;
+        font-weight: 400;
         color: {s.text_muted};
         background: transparent;
     }}
 
     QFrame[tipBox="true"] {{
-        background-color: {s.accent_soft};
-        border: 1px solid {s.accent_border};
-        border-radius: 9px;
+        background-color: {s.subtle_bg};
+        border: 1px solid {s.card_border};
+        border-radius: 10px;
     }}
 
     QLabel[tipText="true"] {{
         font-size: 12px;
-        color: #1E40AF;
+        color: {s.text_secondary};
         background: transparent;
     }}
 
@@ -1061,10 +1219,10 @@ def build_studio_qss() -> str:
         background-color: {s.input_bg};
         color: {s.text_primary};
         border: 1px solid {s.input_border};
-        border-radius: 8px;
-        padding: 7px 11px;
+        border-radius: 9px;
+        padding: 8px 12px;
         font-size: 13px;
-        selection-background-color: {s.accent};
+        selection-background-color: {s.ink};
         selection-color: #FFFFFF;
     }}
 
@@ -1073,15 +1231,15 @@ def build_studio_qss() -> str:
     }}
 
     QLineEdit:focus, QPlainTextEdit:focus {{
-        border: 1.5px solid {s.accent};
+        border: 1.5px solid {s.ink};
     }}
 
     QComboBox, QSpinBox, QDoubleSpinBox {{
         background-color: {s.input_bg};
         color: {s.text_primary};
         border: 1px solid {s.input_border};
-        border-radius: 8px;
-        padding: 6px 10px;
+        border-radius: 9px;
+        padding: 6px 11px;
         font-size: 13px;
         min-height: 22px;
     }}
@@ -1091,7 +1249,7 @@ def build_studio_qss() -> str:
     }}
 
     QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
-        border: 1.5px solid {s.accent};
+        border: 1.5px solid {s.ink};
     }}
 
     QComboBox::drop-down {{
@@ -1099,9 +1257,9 @@ def build_studio_qss() -> str:
         subcontrol-position: top right;
         width: 26px;
         border-left: 1px solid {s.card_border};
-        border-top-right-radius: 7px;
-        border-bottom-right-radius: 7px;
-        background-color: {s.canvas_bg};
+        border-top-right-radius: 8px;
+        border-bottom-right-radius: 8px;
+        background-color: {s.subtle_bg};
     }}
 
     QComboBox::down-arrow {{
@@ -1115,11 +1273,11 @@ def build_studio_qss() -> str:
         background-color: #FFFFFF;
         color: {s.text_primary};
         border: 1px solid {s.input_border};
-        border-radius: 8px;
+        border-radius: 10px;
         padding: 4px;
         outline: none;
-        selection-background-color: {s.accent_soft};
-        selection-color: {s.accent};
+        selection-background-color: {s.subtle_bg};
+        selection-color: {s.text_primary};
     }}
 
     QSpinBox, QDoubleSpinBox {{
@@ -1132,8 +1290,8 @@ def build_studio_qss() -> str:
         width: 24px;
         border-left: 1px solid {s.card_border};
         border-bottom: 1px solid {s.card_border};
-        border-top-right-radius: 7px;
-        background-color: {s.canvas_bg};
+        border-top-right-radius: 8px;
+        background-color: {s.subtle_bg};
     }}
 
     QSpinBox::down-button, QDoubleSpinBox::down-button {{
@@ -1141,13 +1299,13 @@ def build_studio_qss() -> str:
         subcontrol-position: bottom right;
         width: 24px;
         border-left: 1px solid {s.card_border};
-        border-bottom-right-radius: 7px;
-        background-color: {s.canvas_bg};
+        border-bottom-right-radius: 8px;
+        background-color: {s.subtle_bg};
     }}
 
     QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
     QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
-        background-color: {s.subtle_bg};
+        background-color: {s.sidebar_hover};
     }}
 
     QSpinBox::up-arrow, QDoubleSpinBox::up-arrow,
@@ -1158,15 +1316,15 @@ def build_studio_qss() -> str:
         image: none;
     }}
 
-    /* 按钮体系 */
+    /* 按钮体系（黑曜石高定主按钮 + 修长 Medium 字重） */
     QPushButton {{
         background-color: #FFFFFF;
         color: {s.text_primary};
         border: 1px solid {s.input_border};
-        border-radius: 8px;
+        border-radius: 9px;
         padding: 7px 14px;
         font-size: 13px;
-        font-weight: 500;
+        font-weight: 400;
         min-height: 20px;
     }}
 
@@ -1176,40 +1334,49 @@ def build_studio_qss() -> str:
     }}
 
     QPushButton:pressed {{
-        background-color: #E5E7EB;
+        background-color: #ECEFF4;
     }}
 
     QPushButton[variant="primary"] {{
-        background-color: {s.accent};
+        background-color: {s.ink};
         color: #FFFFFF;
-        border: 1px solid {s.accent};
-        font-weight: 600;
+        border: 1px solid {s.ink};
+        font-weight: 500;
+        letter-spacing: 0.2px;
         padding: 8px 18px;
     }}
 
     QPushButton[variant="primary"]:hover {{
-        background-color: {s.accent_hover};
-        border-color: {s.accent_hover};
+        background-color: {s.ink_hover};
+        border-color: {s.ink_hover};
+    }}
+
+    QPushButton[variant="primary"]:pressed {{
+        background-color: {s.ink_pressed};
     }}
 
     QPushButton[variant="emerald"] {{
-        background-color: {s.emerald};
+        background-color: {s.ink};
         color: #FFFFFF;
-        border: 1px solid {s.emerald};
-        font-weight: 600;
+        border: 1px solid {s.ink};
+        border-radius: 10px;
+        font-weight: 500;
+        letter-spacing: 0.2px;
         padding: 8px 18px;
     }}
 
     QPushButton[variant="emerald"]:hover {{
-        background-color: #059669;
-        border-color: #059669;
+        background-color: {s.ink_hover};
+        border-color: {s.ink_hover};
     }}
 
     QPushButton[variant="danger"] {{
         background-color: {s.danger};
         color: #FFFFFF;
         border: 1px solid {s.danger};
-        font-weight: 600;
+        border-radius: 10px;
+        font-weight: 500;
+        letter-spacing: 0.2px;
         padding: 8px 18px;
     }}
 
@@ -1219,15 +1386,29 @@ def build_studio_qss() -> str:
     }}
 
     QPushButton[variant="softPrimary"] {{
-        background-color: {s.accent_soft};
-        color: {s.accent};
-        border: 1px solid {s.accent_border};
-        font-weight: 600;
+        background-color: {s.subtle_bg};
+        color: {s.text_primary};
+        border: 1px solid {s.card_border};
+        font-weight: 500;
     }}
 
     QPushButton[variant="softPrimary"]:hover {{
-        background-color: #DBEAFE;
-        border-color: #93C5FD;
+        background-color: {s.sidebar_hover};
+        border-color: {s.input_border};
+    }}
+
+    QPushButton[variant="ghost"] {{
+        background-color: transparent;
+        color: {s.text_secondary};
+        border: 1px solid transparent;
+        padding: 5px 10px;
+        font-size: 12px;
+        font-weight: 400;
+    }}
+
+    QPushButton[variant="ghost"]:hover {{
+        background-color: {s.subtle_bg};
+        color: {s.text_primary};
     }}
 
     QPushButton[variant="dangerGhost"] {{
@@ -1244,43 +1425,43 @@ def build_studio_qss() -> str:
         background-color: {s.amber_soft};
         color: {s.amber_text};
         border: 1.5px solid {s.amber};
-        font-weight: 600;
+        font-weight: 500;
     }}
 
     QPushButton[presetChip="true"] {{
-        background-color: {s.canvas_bg};
+        background-color: {s.subtle_bg};
         color: {s.text_secondary};
         border: 1px solid {s.card_border};
-        border-radius: 7px;
+        border-radius: 8px;
         padding: 5px 12px;
         font-size: 12px;
-        font-weight: 500;
+        font-weight: 400;
         min-height: 18px;
     }}
 
     QPushButton[presetChip="true"]:hover {{
-        background-color: {s.subtle_bg};
+        background-color: {s.sidebar_hover};
         border-color: {s.input_border};
         color: {s.text_primary};
     }}
 
     QPushButton[presetChip="true"][selected="true"] {{
-        background-color: {s.accent_soft};
-        color: {s.accent};
-        border: 1px solid {s.accent};
-        font-weight: 600;
+        background-color: {s.ink};
+        color: #FFFFFF;
+        border: 1px solid {s.ink};
+        font-weight: 500;
     }}
 
     QLabel[keycap="true"] {{
         background-color: #FFFFFF;
         color: {s.text_primary};
         border: 1px solid {s.input_border};
-        border-bottom: 2px solid #9CA3AF;
-        border-radius: 7px;
+        border-bottom: 2px solid #C5CCD6;
+        border-radius: 8px;
         padding: 4px 11px;
-        font-family: {MONO_FONT_STACK};
+        font-family: {mono_stack};
         font-size: 12px;
-        font-weight: 700;
+        font-weight: 500;
         min-height: 20px;
     }}
 
@@ -1288,21 +1469,21 @@ def build_studio_qss() -> str:
         background-color: {s.amber_soft};
         color: {s.amber_text};
         border: 1.5px solid {s.amber};
-        border-radius: 7px;
+        border-radius: 8px;
         padding: 4px 12px;
         font-size: 12px;
-        font-weight: 600;
+        font-weight: 500;
         min-height: 20px;
     }}
 
-    /* 表格与历史对照块 */
+    /* 表格与对照区 */
     QTableWidget {{
         background-color: #FFFFFF;
         color: {s.text_primary};
         border: 1px solid {s.card_border};
-        border-radius: 8px;
-        gridline-color: {s.card_border};
-        selection-background-color: {s.accent_soft};
+        border-radius: 10px;
+        gridline-color: #F0F2F5;
+        selection-background-color: {s.subtle_bg};
         selection-color: {s.text_primary};
         font-size: 13px;
     }}
@@ -1312,10 +1493,10 @@ def build_studio_qss() -> str:
     }}
 
     QHeaderView::section {{
-        background-color: {s.canvas_bg};
+        background-color: {s.subtle_bg};
         color: {s.text_secondary};
         font-size: 12px;
-        font-weight: 600;
+        font-weight: 500;
         padding: 8px 10px;
         border: none;
         border-bottom: 1px solid {s.card_border};
@@ -1327,76 +1508,83 @@ def build_studio_qss() -> str:
     }}
 
     QFrame[rawBox="true"] {{
-        background-color: {s.canvas_bg};
+        background-color: {s.subtle_bg};
         border: 1px solid {s.card_border};
-        border-radius: 8px;
+        border-radius: 10px;
     }}
 
     QFrame[polishedBox="true"] {{
-        background-color: #F8FBFF;
-        border: 1.5px solid #93C5FD;
-        border-radius: 8px;
+        background-color: #FFFFFF;
+        border: 1.5px solid #D5DFEE;
+        border-radius: 10px;
+    }}
+
+    QFrame[recentRow="true"] {{
+        background-color: transparent;
+        border: none;
+        border-bottom: 1px solid #F0F2F5;
+        border-radius: 0px;
     }}
 
     QLabel[badge="engine"] {{
         background-color: {s.accent_soft};
         color: {s.accent};
         border: 1px solid {s.accent_border};
-        border-radius: 9px;
-        padding: 2px 8px;
+        border-radius: 6px;
+        padding: 2px 7px;
         font-size: 11px;
-        font-weight: 600;
+        font-weight: 500;
     }}
 
     QLabel[badge="emerald"] {{
         background-color: {s.emerald_soft};
         color: {s.emerald_text};
         border: 1px solid {s.emerald_border};
-        border-radius: 9px;
-        padding: 2px 8px;
+        border-radius: 6px;
+        padding: 2px 7px;
         font-size: 11px;
-        font-weight: 600;
+        font-weight: 500;
     }}
 
     QLabel[badge="style"] {{
         background-color: {s.subtle_bg};
         color: {s.text_secondary};
         border: 1px solid {s.card_border};
-        border-radius: 9px;
-        padding: 2px 8px;
+        border-radius: 6px;
+        padding: 2px 7px;
         font-size: 11px;
-        font-weight: 500;
+        font-weight: 400;
     }}
 
     QLabel[badge="fallback"] {{
         background-color: {s.amber_soft};
         color: {s.amber_text};
         border: 1px solid {s.amber_border};
-        border-radius: 9px;
-        padding: 2px 8px;
+        border-radius: 6px;
+        padding: 2px 7px;
         font-size: 11px;
-        font-weight: 600;
+        font-weight: 500;
     }}
 
     QFrame#StudioToastBar {{
-        background-color: #FFFFFF;
+        background-color: rgba(255, 255, 255, 248);
         border-top: 1px solid {s.card_border};
     }}
 
     QScrollBar:vertical {{
         background: transparent;
-        width: 8px;
-        margin: 4px 2px 4px 0px;
+        width: 7px;
+        margin: 6px 2px 6px 0px;
     }}
 
     QScrollBar::handle:vertical {{
-        background: #CBD5E1;
-        border-radius: 4px;
+        background: #DCE1E8;
+        border-radius: 3px;
         min-height: 28px;
     }}
 
     QScrollBar::handle:vertical:hover {{
-        background: #94A3B8;
+        background: #B8C0CC;
     }}
 
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,

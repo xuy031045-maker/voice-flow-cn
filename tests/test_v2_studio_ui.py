@@ -282,7 +282,7 @@ def test_studio_zero_horizontal_overflow_and_empty_key_warning(qapp: QApplicatio
             polish_ms=640,
             asr_engine_used="siliconflow_asr",
             fallback_used=True,
-            target_window="Visual Studio Code - d:/ai随意夹/voice-flow-cn/src/voice_flow/ui_studio.py",
+            target_window="Visual Studio Code - voice-flow-cn/src/voice_flow/ui_studio.py",
         ),
     ] + _sample_records()
 

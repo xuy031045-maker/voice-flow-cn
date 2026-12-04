@@ -8,7 +8,7 @@ from typing import Optional
 
 from .types import AppConfig
 
-# 项目根目录：d:\ai随意夹\voice-flow-cn
+# 项目根目录（自动基于当前包路径向上解析，兼容任意本地路径与中文目录）
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MODELS_DIR = PROJECT_ROOT / "models"
 DATA_DIR = PROJECT_ROOT / "data"

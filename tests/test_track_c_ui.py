@@ -23,7 +23,6 @@ from voice_flow.types import (
 )
 from voice_flow.ui_capsule import FloatingCapsule
 from voice_flow.ui_hotkey_widget import HotkeyRecorderWidget
-from voice_flow.ui_settings import SettingsWindow
 from voice_flow.ui_tray import VoiceTrayIcon
 
 
@@ -146,11 +145,11 @@ def test_hotkey_recorder_widget_and_cancel_signal(qapp: QApplication) -> None:
 
 
 def test_controller_hotkey_recording_bidirectional_cancel(qapp: QApplication) -> None:
-    """验证 UI <-> GlobalHotkeyManager 双向录制取消闭环，绝不泄漏钩子或卡死 UI。"""
+    """验证 Studio UI <-> GlobalHotkeyManager 双向录制取消闭环，绝不泄漏钩子或卡死 UI。"""
     ctrl = VoiceFlowController(config=AppConfig())
     try:
         ctrl.open_settings(tab_index=0)
-        win = ctrl.settings_window
+        win = ctrl.studio_window
         assert win is not None
         hk_widget = win._hotkey_widget
         hm = ctrl.hotkey_manager
@@ -175,77 +174,22 @@ def test_controller_hotkey_recording_bidirectional_cancel(qapp: QApplication) ->
         suppressed, _ = hm._handle_capture_event(0x1B, "esc", is_down=True)
         assert suppressed is True
         assert hm._capturing is False
-        # 刷出异步回调队列与 Qt 信号队列
         cb = hm._callback_queue.get_nowait()
         assert cb is not None
         cb()
         qapp.processEvents()
         assert hk_widget.is_recording() is False
 
-        # 路径 3：录制中点窗口「取消」(reject) -> 底层钩子同步取消
+        # 路径 3：录制中关闭窗口 -> 底层钩子同步取消
         hk_widget._on_record_clicked()
         qapp.processEvents()
         assert hm._capturing is True
-        win.reject()
-        qapp.processEvents()
-        assert hk_widget.is_recording() is False
-        assert hm._capturing is False
-
-        # 路径 4：录制中点「恢复默认」 -> 底层钩子同步取消
-        win.show()
-        hk_widget._on_record_clicked()
-        qapp.processEvents()
-        assert hm._capturing is True
-        win._on_reset_defaults()
+        win.close()
         qapp.processEvents()
         assert hk_widget.is_recording() is False
         assert hm._capturing is False
     finally:
         ctrl.shutdown()
-
-
-def test_settings_window_tabs_signals_and_screenshots(qapp: QApplication, tmp_path: Path) -> None:
-    win = SettingsWindow()
-    cfg = AppConfig()
-    win.load_state(
-        config=cfg,
-        hotwords=["DeepSeek", "Prompt", "API", "JSON", "Python", "Ollama", "Wispr Flow"],
-        exact_replacements={"地普西克": "DeepSeek", "派森": "Python", "扛架": "Ctrl 加"},
-        pinyin_replacements={"文具": "工具"},
-        history_records=_sample_history(),
-        audio_devices=["默认麦克风 (Realtek Audio)", "USB 桌面麦克风"],
-    )
-    win.set_ollama_status(True, "已连接本地 Ollama，模型 qwen2.5:3b 已就绪")
-    win.set_api_status(False, "尚未填写 DeepSeek API Key（随时可在此填入切换）")
-    win.resize(900, 640)
-    win.show()
-    qapp.processEvents()
-
-    for idx, slug in enumerate(["tab0_hotkey", "tab1_polish", "tab2_hotwords", "tab3_history"]):
-        win.select_tab(idx)
-        qapp.processEvents()
-        pix = win.grab()
-        assert not pix.isNull()
-        out = tmp_path / f"settings_{slug}.png"
-        assert pix.save(str(out))
-        assert out.exists() and out.stat().st_size > 5000
-
-    built_cfg = win.build_config_from_ui()
-    assert built_cfg.hotkey.keys == ["ctrl", "space"]
-    assert built_cfg.polish_engine == PolishEngine.LOCAL_OLLAMA.value
-    assert built_cfg.polish_style == PolishStyle.AI_PROMPT.value
-
-    hw, ex, py = win.collect_hotwords_from_ui()
-    assert "DeepSeek" in hw
-    assert ex.get("地普西克") == "DeepSeek"
-    assert py.get("文具") == "工具"
-
-    win.set_captured_hotkey(["alt", "space"])
-    assert win.build_config_from_ui().hotkey.keys == ["alt", "space"]
-
-    win.update_history([])
-    qapp.processEvents()
-    win.close()
 
 
 def test_tray_icon_state_sync(qapp: QApplication) -> None:

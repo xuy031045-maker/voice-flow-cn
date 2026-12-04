@@ -19,6 +19,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from .types import AppConfig, AppState, PolishEngine, PolishStyle
+from .ui_icons import render_brand_pixmap
 from .ui_theme import (
     TRAY_COLOR_ERROR,
     TRAY_COLOR_IDLE,
@@ -67,74 +68,10 @@ def resolve_tray_badge_color(state: AppState, paused: bool = False) -> str:
 
 
 def build_tray_icon(badge_color: str, paused: bool = False) -> QIcon:
-    """纯代码绘制多分辨率矢量麦克风 + 音波 + 状态角标 QIcon。"""
+    """纯代码绘制与品牌统一的多分辨率黑曜石声学托盘 QIcon（带状态角标）。"""
     icon = QIcon()
     for size in (16, 24, 32, 48, 64):
-        pixmap = QPixmap(size, size)
-        pixmap.fill(Qt.GlobalColor.transparent)
-
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.scale(size / 64.0, size / 64.0)
-
-        # 1. 圆角深色底座
-        bg_rect = QRectF(4.0, 4.0, 56.0, 56.0)
-        bg_grad = QLinearGradient(0.0, 4.0, 0.0, 60.0)
-        if paused:
-            bg_grad.setColorAt(0.0, QColor("#334155"))
-            bg_grad.setColorAt(1.0, QColor("#1E293B"))
-        else:
-            bg_grad.setColorAt(0.0, QColor("#22293A"))
-            bg_grad.setColorAt(1.0, QColor("#11151E"))
-
-        painter.setPen(QPen(QColor(255, 255, 255, 42), 1.6))
-        painter.setBrush(bg_grad)
-        painter.drawRoundedRect(bg_rect, 15.0, 15.0)
-
-        # 2. 极简矢量麦克风主体
-        fg = QColor("#CBD5E1" if paused else "#F8FAFC")
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(fg)
-        painter.drawRoundedRect(QRectF(24.0, 14.0, 12.0, 21.0), 6.0, 6.0)
-
-        # U 型拾音托架 + 底座竖杆
-        stroke = QPen(fg, 3.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(stroke)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-
-        cradle = QPainterPath()
-        cradle.arcMoveTo(QRectF(18.0, 19.0, 24.0, 22.0), 180.0)
-        cradle.arcTo(QRectF(18.0, 19.0, 24.0, 22.0), 180.0, 180.0)
-        painter.drawPath(cradle)
-
-        painter.drawLine(30, 41, 30, 48)
-        painter.drawLine(23, 48, 37, 48)
-
-        # 两侧细腻声波弧线
-        if not paused:
-            wave_pen = QPen(QColor(248, 250, 252, 165), 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-            painter.setPen(wave_pen)
-            left_arc = QPainterPath()
-            left_arc.arcMoveTo(QRectF(10.0, 17.0, 14.0, 18.0), 135.0)
-            left_arc.arcTo(QRectF(10.0, 17.0, 14.0, 18.0), 135.0, 90.0)
-            painter.drawPath(left_arc)
-
-            right_arc = QPainterPath()
-            right_arc.arcMoveTo(QRectF(36.0, 17.0, 14.0, 18.0), -45.0)
-            right_arc.arcTo(QRectF(36.0, 17.0, 14.0, 18.0), -45.0, 90.0)
-            painter.drawPath(right_arc)
-
-        # 3. 右下角状态角标圆点（带深色隔离描边）
-        dot_cx, dot_cy = 49.0, 49.0
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#0F172A"))
-        painter.drawEllipse(QRectF(dot_cx - 11.2, dot_cy - 11.2, 22.4, 22.4))
-
-        painter.setBrush(QColor(badge_color))
-        painter.drawEllipse(QRectF(dot_cx - 8.2, dot_cy - 8.2, 16.4, 16.4))
-
-        painter.end()
-        icon.addPixmap(pixmap)
+        icon.addPixmap(render_brand_pixmap(size, paused=paused, badge_color=badge_color))
     return icon
 
 

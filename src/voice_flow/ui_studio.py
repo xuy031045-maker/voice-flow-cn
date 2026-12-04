@@ -6,7 +6,7 @@ import math
 from copy import deepcopy
 from typing import Optional
 
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QGuiApplication,
@@ -59,6 +59,12 @@ from .types import (
     TranscriptRecord,
 )
 from .ui_hotkey_widget import HotkeyRecorderWidget
+from .ui_icons import (
+    ProviderMonogramWidget,
+    build_app_icon,
+    build_nav_icon,
+    render_brand_pixmap,
+)
 from .ui_theme import (
     STUDIO_THEME,
     ModernCheckBox,
@@ -67,6 +73,7 @@ from .ui_theme import (
     StyledDoubleSpinBox,
     StyledSpinBox,
     build_studio_qss,
+    make_display_font,
     make_font,
     make_mono_font,
 )
@@ -102,18 +109,21 @@ def _short_badge_name(full_name: str, fallback: str = "") -> str:
     text = (full_name or fallback or "").split("（", 1)[0].strip()
     compact_map = {
         "硅基流动 SiliconFlow": "硅基流动",
-        "阿里通义千问 DashScope": "通义千问",
-        "智谱 BigModel (GLM)": "智谱 GLM",
-        "月之暗面 Kimi": "Kimi",
+        "硅基流动云端 ASR": "硅基流动 ASR",
+        "阿里云百炼 DashScope": "阿里云百炼",
+        "智谱 BigModel": "智谱 GLM",
+        "Kimi / Moonshot": "Kimi",
         "DeepSeek 官方": "DeepSeek",
         "本地 SenseVoiceSmall": "本地 SenseVoice",
         "本地 Ollama": "本地 Ollama",
-        "Groq Whisper": "Groq Whisper",
-        "OpenAI Whisper": "OpenAI Whisper",
+        "Groq Whisper Turbo": "Groq Whisper",
+        "OpenAI Audio API": "OpenAI Audio",
+        "自定义 OpenAI 兼容": "自定义 API",
+        "自定义语音 API": "自定义 ASR",
     }
     if text in compact_map:
         return compact_map[text]
-    return text if len(text) <= 16 else text[:16] + "…"
+    return text if len(text) <= 14 else text[:14] + "…"
 
 
 def _engine_display_name(engine_id: str) -> str:
@@ -146,38 +156,27 @@ def _asr_display_name(engine_id: str) -> str:
 
 
 class _StudioBrandMark(QWidget):
-    """曜石黑侧栏顶部 34x34 声波徽标。"""
+    """侧栏顶部 36x36 高定黑曜石声学方圆徽标（与系统托盘/桌面图标同源）。"""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setFixedSize(36, 36)
+        self._pix = render_brand_pixmap(72)
+        self._pix.setDevicePixelRatio(2.0)
 
     def paintEvent(self, event) -> None:  # type: ignore[override]
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        rect = QRectF(1.0, 1.0, 34.0, 34.0)
-        grad = QLinearGradient(0.0, 0.0, 36.0, 36.0)
-        grad.setColorAt(0.0, QColor("#2563EB"))
-        grad.setColorAt(1.0, QColor("#1D4ED8"))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(grad)
-        painter.drawRoundedRect(rect, 9.0, 9.0)
-
-        bars = ((9.5, 9.0), (13.8, 15.0), (18.0, 20.0), (22.2, 14.0), (26.5, 8.5))
-        cy = 18.0
-        for idx, (cx, h) in enumerate(bars):
-            color = QColor("#6EE7B7") if idx == 2 else QColor("#FFFFFF")
-            painter.setBrush(color)
-            painter.drawRoundedRect(QRectF(cx - 1.4, cy - h / 2.0, 2.8, h), 1.4, 1.4)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.drawPixmap(0, 0, self._pix)
 
 
 class _StatusDot(QWidget):
     """8px 状态指示圆点。"""
 
-    def __init__(self, color: str = "#10B981", parent: Optional[QWidget] = None) -> None:
+    def __init__(self, color: str = "#0D9488", parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._color = QColor(color)
-        self.setFixedSize(10, 10)
+        self.setFixedSize(9, 9)
 
     def set_color(self, color: str) -> None:
         self._color = QColor(color)
@@ -188,18 +187,18 @@ class _StatusDot(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(self._color)
-        painter.drawEllipse(QRectF(1.0, 1.0, 8.0, 8.0))
+        painter.drawEllipse(QRectF(1.0, 1.0, 7.0, 7.0))
 
 
 class _AcousticMeterWidget(QWidget):
-    """内置试说测速台 24 根实时声波电平条。"""
+    """内置声学试说台 32 柱精密声波电平谱（待机银灰呼吸轮廓 / 录音翡翠→钴蓝动态渐变）。"""
 
-    BAR_COUNT = 24
+    BAR_COUNT = 32
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setMinimumHeight(44)
-        self.setMaximumHeight(44)
+        self.setMinimumHeight(40)
+        self.setMaximumHeight(40)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._recording = False
         self._level = 0.0
@@ -228,7 +227,7 @@ class _AcousticMeterWidget(QWidget):
             self.update()
 
     def _tick(self) -> None:
-        self._phase = (self._phase + 0.22) % (math.tau * 50.0)
+        self._phase = (self._phase + 0.24) % (math.tau * 50.0)
         self._smoothed = self._smoothed * 0.80 + self._level * 0.20
         self.update()
 
@@ -239,35 +238,43 @@ class _AcousticMeterWidget(QWidget):
         h = float(self.height())
         cy = h / 2.0
 
-        bar_w = 4.0
-        gap = max(3.0, min(7.0, (w - self.BAR_COUNT * bar_w) / max(1, self.BAR_COUNT - 1)))
+        bar_w = 3.2
+        gap = max(2.5, min(6.5, (w - self.BAR_COUNT * bar_w) / max(1, self.BAR_COUNT - 1)))
         total_w = self.BAR_COUNT * bar_w + (self.BAR_COUNT - 1) * gap
         start_x = max(2.0, (w - total_w) / 2.0)
 
         painter.setPen(Qt.PenStyle.NoPen)
         for idx in range(self.BAR_COUNT):
             norm = abs(idx - (self.BAR_COUNT - 1) / 2.0) / ((self.BAR_COUNT - 1) / 2.0)
-            env = 0.35 + 0.65 * math.cos(norm * math.pi * 0.5)
-            if self._recording:
-                wave_mod = 0.55 + 0.45 * math.sin(self._phase * 1.5 + idx * 0.52)
-                bar_h = 5.0 + 30.0 * env * (0.18 + 0.82 * max(0.08, self._smoothed)) * wave_mod
-                color = QColor("#10B981") if bar_h > 14.0 else QColor("#38BDF8")
-            else:
-                bar_h = 4.5 + 4.5 * env
-                color = QColor("#334155")
+            env = 0.28 + 0.72 * math.cos(norm * math.pi * 0.5)
             bx = start_x + idx * (bar_w + gap)
-            painter.setBrush(color)
-            painter.drawRoundedRect(QRectF(bx, cy - bar_h / 2.0, bar_w, bar_h), 2.0, 2.0)
+            if self._recording:
+                wave_mod = 0.52 + 0.48 * math.sin(self._phase * 1.45 + idx * 0.46)
+                bar_h = 4.0 + 28.0 * env * (0.20 + 0.80 * max(0.10, self._smoothed)) * wave_mod
+                t = idx / max(1, self.BAR_COUNT - 1)
+                grad = QLinearGradient(bx, cy - bar_h / 2.0, bx, cy + bar_h / 2.0)
+                if t < 0.5:
+                    grad.setColorAt(0.0, QColor("#5EEAD4"))
+                    grad.setColorAt(1.0, QColor("#0D9488"))
+                else:
+                    grad.setColorAt(0.0, QColor("#60A5FA"))
+                    grad.setColorAt(1.0, QColor("#2F5BFF"))
+                painter.setBrush(grad)
+            else:
+                harmonic = 0.75 + 0.25 * math.cos(idx * 0.75)
+                bar_h = 3.5 + 10.5 * env * harmonic
+                painter.setBrush(QColor("#CBD5E1"))
+            painter.drawRoundedRect(QRectF(bx, cy - bar_h / 2.0, bar_w, bar_h), bar_w / 2.0, bar_w / 2.0)
 
 
 class _LatencyBreakdownBar(QWidget):
-    """可视化毫秒耗时拆解条（语音识别段 + AI 排版段）。"""
+    """极简 6px 比例拆分进度条（翡翠青 = 语音识别，钴蓝 = AI 排版）。"""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._asr_ms = 0
         self._polish_ms = 0
-        self.setFixedHeight(10)
+        self.setFixedHeight(6)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def set_timings(self, asr_ms: int, polish_ms: int) -> None:
@@ -281,7 +288,7 @@ class _LatencyBreakdownBar(QWidget):
         w = float(self.width())
         h = float(self.height())
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#E5E7EB"))
+        painter.setBrush(QColor("#ECEFF4"))
         painter.drawRoundedRect(QRectF(0.0, 0.0, w, h), h / 2.0, h / 2.0)
 
         total = self._asr_ms + self._polish_ms
@@ -297,19 +304,194 @@ class _LatencyBreakdownBar(QWidget):
         painter.drawRoundedRect(QRectF(0.0, 0.0, asr_w, h), h / 2.0, h / 2.0)
         if self._polish_ms > 0:
             painter.setBrush(QColor(STUDIO_THEME.accent))
-            painter.drawRoundedRect(QRectF(asr_w + 2.0, 0.0, max(6.0, w - asr_w - 2.0), h), h / 2.0, h / 2.0)
+            painter.drawRoundedRect(QRectF(asr_w + 2.5, 0.0, max(6.0, w - asr_w - 2.5), h), h / 2.0, h / 2.0)
+
+
+class _LatencyChartWidget(QWidget):
+    """瑞士极简风格近期延迟趋势堆叠柱状图（最近 16 句：翡翠青识别底座 + 钴蓝排版顶段 + 悬停明细）。"""
+
+    MAX_BARS = 16
+    hover_changed = Signal(str)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._records: list[TranscriptRecord] = []
+        self._bar_rects: list[QRectF] = []
+        self._hover_idx: int = -1
+        self.setMinimumHeight(106)
+        self.setMaximumHeight(106)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMouseTracking(True)
+
+    def set_records(self, records: list[TranscriptRecord]) -> None:
+        # 历史记录通常倒序（最新在前），图表按时间从左到右（旧 -> 新）呈现最近 16 句
+        recent = list(records[: self.MAX_BARS])
+        recent.reverse()
+        self._records = recent
+        self._hover_idx = -1
+        self.hover_changed.emit("")
+        self.update()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # type: ignore[override]
+        pos = event.position()
+        hit = -1
+        for idx, rect in enumerate(self._bar_rects):
+            if rect.left() - 6 <= pos.x() <= rect.right() + 6 and rect.top() - 10 <= pos.y() <= rect.bottom() + 10:
+                hit = idx
+                break
+        if hit != self._hover_idx:
+            self._hover_idx = hit
+            if 0 <= hit < len(self._records):
+                rec = self._records[hit]
+                total = rec.asr_ms + rec.polish_ms
+                ts = (rec.timestamp or "")[-8:] or "刚刚"
+                self.hover_changed.emit(
+                    f"{ts}  识别 {rec.asr_ms} ms + 排版 {rec.polish_ms} ms = 总计 {total} ms"
+                )
+            else:
+                self.hover_changed.emit("")
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:  # type: ignore[override]
+        if self._hover_idx != -1:
+            self._hover_idx = -1
+            self.hover_changed.emit("")
+            self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:  # type: ignore[override]
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        w = float(self.width())
+        h = float(self.height())
+
+        pad_left = 4.0
+        pad_right = 38.0
+        pad_top = 12.0
+        pad_bottom = 20.0
+        plot_w = max(40.0, w - pad_left - pad_right)
+        plot_h = max(36.0, h - pad_top - pad_bottom)
+        base_y = pad_top + plot_h
+
+        if not self._records:
+            # 极简空态基准线
+            grid_pen = QPen(QColor("#ECEFF4"), 1.0, Qt.PenStyle.DashLine)
+            painter.setPen(grid_pen)
+            painter.drawLine(QPointF(pad_left, base_y), QPointF(pad_left + plot_w, base_y))
+            painter.setFont(make_font(9))
+            painter.setPen(QColor(STUDIO_THEME.text_muted))
+            painter.drawText(
+                QRectF(pad_left, pad_top, plot_w, plot_h),
+                Qt.AlignmentFlag.AlignCenter,
+                "完成首次试说或语音输入后，将自动展示最近 16 句的毫秒级响应趋势",
+            )
+            self._bar_rects = []
+            return
+
+        max_ms = max(1000, max((r.asr_ms + r.polish_ms) for r in self._records))
+        # 优雅向上取整到整千毫秒档位（1s / 2s / 3s / 4s...）
+        ceil_ms = int(math.ceil(max_ms / 1000.0) * 1000)
+        ceil_ms = max(1000, ceil_ms)
+
+        # 细腻水平虚线刻度（0s / 中档 / 顶档）
+        tick_font = make_mono_font(8)
+        painter.setFont(tick_font)
+        for frac, ms_val in ((0.0, 0), (0.5, ceil_ms // 2), (1.0, ceil_ms)):
+            y = base_y - plot_h * frac
+            pen_style = Qt.PenStyle.SolidLine if frac == 0.0 else Qt.PenStyle.DashLine
+            pen_color = QColor("#E6E9EF") if frac == 0.0 else QColor("#F0F2F6")
+            painter.setPen(QPen(pen_color, 1.0, pen_style))
+            painter.drawLine(QPointF(pad_left, y), QPointF(pad_left + plot_w, y))
+
+            painter.setPen(QColor(STUDIO_THEME.text_muted))
+            sec_label = f"{ms_val / 1000:.1f}s" if ms_val % 1000 else f"{ms_val // 1000}s"
+            painter.drawText(
+                QRectF(pad_left + plot_w + 6.0, y - 7.0, pad_right - 6.0, 14.0),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                sec_label,
+            )
+
+        # 绘制堆叠圆角柱
+        n = len(self._records)
+        slot_w = plot_w / max(n, 8)
+        bar_w = max(8.0, min(18.0, slot_w * 0.48))
+        total_span = n * slot_w
+        # 靠右对齐，最新记录贴近右侧基准刻度
+        origin_x = pad_left + max(0.0, plot_w - total_span)
+
+        self._bar_rects = []
+        painter.setPen(Qt.PenStyle.NoPen)
+        for idx, rec in enumerate(self._records):
+            cx = origin_x + (idx + 0.5) * slot_w
+            bx = cx - bar_w / 2.0
+            asr_ms = max(0, int(rec.asr_ms))
+            pol_ms = max(0, int(rec.polish_ms))
+            total = asr_ms + pol_ms
+
+            total_h = max(4.0, plot_h * min(1.0, total / float(ceil_ms)))
+            asr_h = max(3.0, total_h * (asr_ms / float(total))) if (total > 0 and asr_ms > 0) else 0.0
+            pol_h = max(0.0, total_h - asr_h)
+            if pol_ms > 0 and pol_h < 3.0:
+                pol_h = 3.0
+                asr_h = max(2.0, total_h - pol_h)
+
+            is_hover = idx == self._hover_idx
+            is_dim = self._hover_idx != -1 and not is_hover
+
+            if is_hover:
+                painter.setBrush(QColor(20, 23, 31, 12))
+                painter.drawRoundedRect(
+                    QRectF(bx - 4.0, pad_top, bar_w + 8.0, plot_h),
+                    5.0,
+                    5.0,
+                )
+
+            # 底层：翡翠青（ASR 语音识别）
+            if asr_h > 0:
+                c_asr = QColor(STUDIO_THEME.emerald)
+                if is_dim:
+                    c_asr.setAlpha(105)
+                painter.setBrush(c_asr)
+                r_asr = QRectF(bx, base_y - asr_h, bar_w, asr_h)
+                painter.drawRoundedRect(r_asr, 3.5, 3.5)
+
+            # 顶层：钴蓝（AI 排版润色）
+            if pol_h > 0:
+                gap_y = 1.5 if asr_h > 0 else 0.0
+                c_pol = QColor(STUDIO_THEME.accent)
+                if is_dim:
+                    c_pol.setAlpha(105)
+                painter.setBrush(c_pol)
+                top_y = base_y - asr_h - gap_y - pol_h
+                r_pol = QRectF(bx, max(pad_top, top_y), bar_w, max(3.0, base_y - asr_h - gap_y - max(pad_top, top_y)))
+                painter.drawRoundedRect(r_pol, 3.5, 3.5)
+
+            bar_rect = QRectF(bx, base_y - total_h, bar_w, total_h)
+            self._bar_rects.append(bar_rect)
+
+            # X 轴克制注脚：仅标首、尾与悬停项
+            if idx == 0 or idx == n - 1 or is_hover:
+                painter.setPen(QColor(STUDIO_THEME.text_primary if is_hover else STUDIO_THEME.text_muted))
+                lbl = "最新" if (idx == n - 1 and not is_hover) else f"#{idx + 1}"
+                painter.drawText(
+                    QRectF(cx - 18.0, base_y + 3.0, 36.0, 14.0),
+                    Qt.AlignmentFlag.AlignCenter,
+                    lbl,
+                )
+                painter.setPen(Qt.PenStyle.NoPen)
 
 
 class _Card(QFrame):
-    """干净的 Studio 白色模块卡片。"""
+    """宽裕留白的 Studio 极简建筑感卡片。"""
 
     def __init__(self, title: str = "", subtitle: str = "", parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setProperty("card", True)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.body = QVBoxLayout(self)
-        self.body.setContentsMargins(18, 16, 18, 16)
-        self.body.setSpacing(12)
+        self.body.setContentsMargins(22, 18, 22, 18)
+        self.body.setSpacing(14)
         if title:
             lbl = QLabel(title, self)
             lbl.setProperty("cardTitle", True)
@@ -318,11 +500,12 @@ class _Card(QFrame):
             sub = QLabel(subtitle, self)
             sub.setProperty("hintText", True)
             sub.setWordWrap(True)
+            sub.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             self.body.addWidget(sub)
 
 
 class _ProviderCard(QFrame):
-    """一键厂商预设卡片（支持选中态、当前启用徽标与已填 Key 提示）。"""
+    """一键厂商预设卡片（极简几何字母徽标 + 克制选中态 + 当前启用提示）。"""
 
     clicked = Signal(str)
 
@@ -345,22 +528,25 @@ class _ProviderCard(QFrame):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.setMinimumWidth(0)
-        self.setMinimumHeight(98)
+        self.setMinimumHeight(104)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(6)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(8)
 
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
-        top.setSpacing(6)
+        top.setSpacing(9)
+
+        self._mono = ProviderMonogramWidget(provider_id, self)
+        top.addWidget(self._mono, 0, Qt.AlignmentFlag.AlignTop)
 
         self._name_lbl = QLabel(name, self)
         self._name_lbl.setFont(make_font(10, bold=True))
         self._name_lbl.setWordWrap(True)
         self._name_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._name_lbl.setStyleSheet(f"color: {STUDIO_THEME.text_primary}; background: transparent;")
-        top.addWidget(self._name_lbl, 1)
+        top.addWidget(self._name_lbl, 1, Qt.AlignmentFlag.AlignVCenter)
 
         self._key_tag = QLabel("已填 Key", self)
         self._key_tag.setProperty("badge", "emerald")
@@ -407,28 +593,29 @@ class _ProviderCard(QFrame):
         if has_key is not None:
             self._has_key = has_key
             self._key_tag.setVisible(has_key and not self._active)
+        self._mono.set_active(self._active or self._selected)
         self._apply_style()
 
     def _apply_style(self) -> None:
         if self._selected:
             self.setStyleSheet(
-                f"_ProviderCard {{ background-color: {STUDIO_THEME.accent_soft}; "
-                f"border: 1.5px solid {STUDIO_THEME.accent}; border-radius: 10px; }}"
+                f"_ProviderCard {{ background-color: #FAFBFD; "
+                f"border: 1.5px solid {STUDIO_THEME.ink}; border-radius: 12px; }}"
             )
         elif self._active:
             self.setStyleSheet(
                 f"_ProviderCard {{ background-color: #FFFFFF; "
-                f"border: 1.5px solid {STUDIO_THEME.accent_border}; border-radius: 10px; }}"
+                f"border: 1.5px solid {STUDIO_THEME.accent}; border-radius: 12px; }}"
             )
         elif self._hovered:
             self.setStyleSheet(
-                f"_ProviderCard {{ background-color: {STUDIO_THEME.canvas_bg}; "
-                f"border: 1px solid {STUDIO_THEME.border_hover}; border-radius: 10px; }}"
+                f"_ProviderCard {{ background-color: {STUDIO_THEME.subtle_bg}; "
+                f"border: 1px solid {STUDIO_THEME.border_hover}; border-radius: 12px; }}"
             )
         else:
             self.setStyleSheet(
                 f"_ProviderCard {{ background-color: #FFFFFF; "
-                f"border: 1px solid {STUDIO_THEME.card_border}; border-radius: 10px; }}"
+                f"border: 1px solid {STUDIO_THEME.card_border}; border-radius: 12px; }}"
             )
 
     def enterEvent(self, event) -> None:  # type: ignore[override]
@@ -524,7 +711,8 @@ class StudioMainWindow(QMainWindow):
         super().__init__(parent)
         self.setObjectName("StudioMainWindow")
         self.setWindowTitle("Voice Flow CN Studio — 中文 AI 语音排版工作台")
-        self.resize(1060, 700)
+        self.setWindowIcon(build_app_icon())
+        self.resize(1080, 720)
         self.setMinimumSize(940, 600)
         self.setFont(make_font(10))
         self.setStyleSheet(build_studio_qss())
@@ -590,24 +778,24 @@ class StudioMainWindow(QMainWindow):
     def _build_sidebar(self) -> QFrame:
         bar = QFrame(self)
         bar.setObjectName("StudioSidebar")
-        bar.setFixedWidth(224)
+        bar.setFixedWidth(216)
 
         layout = QVBoxLayout(bar)
-        layout.setContentsMargins(14, 18, 14, 16)
-        layout.setSpacing(6)
+        layout.setContentsMargins(14, 20, 14, 16)
+        layout.setSpacing(4)
 
         # 顶部品牌区
         brand_row = QHBoxLayout()
-        brand_row.setContentsMargins(4, 0, 4, 10)
+        brand_row.setContentsMargins(4, 0, 4, 12)
         brand_row.setSpacing(10)
         brand_row.addWidget(_StudioBrandMark(bar))
 
         brand_txt = QVBoxLayout()
         brand_txt.setContentsMargins(0, 0, 0, 0)
-        brand_txt.setSpacing(2)
-        title_lbl = QLabel("Voice Flow CN", bar)
-        title_lbl.setFont(make_font(11, bold=True))
-        sub_lbl = QLabel("中文语音排版工作台", bar)
+        brand_txt.setSpacing(1)
+        title_lbl = QLabel("Voice Flow", bar)
+        title_lbl.setFont(make_display_font(12, letter_spacing=0.1))
+        sub_lbl = QLabel("中文声学排版工作台", bar)
         sub_lbl.setProperty("studioRailSub", True)
         brand_txt.addWidget(title_lbl)
         brand_txt.addWidget(sub_lbl)
@@ -618,58 +806,68 @@ class StudioMainWindow(QMainWindow):
         div.setFixedHeight(1)
         div.setStyleSheet(f"background-color: {STUDIO_THEME.sidebar_border}; border: none;")
         layout.addWidget(div)
-        layout.addSpacing(8)
+        layout.addSpacing(10)
 
-        nav_items = (
-            "工作台首页",
-            "语音识别引擎",
-            "API 与排版中心",
-            "快捷键与手感",
-            "热词与纠错词典",
-            "历史对照记录",
+        nav_items: tuple[tuple[str, str], ...] = (
+            ("dashboard", "  工作台"),
+            ("asr", "  语音识别"),
+            ("api", "  API 中心"),
+            ("hotkey", "  快捷键与手感"),
+            ("dictionary", "  纠错词典"),
+            ("history", "  历史记录"),
         )
+        self._nav_icon_names: list[str] = []
         self._nav_buttons: list[QPushButton] = []
-        for idx, text in enumerate(nav_items):
+        for idx, (icon_name, text) in enumerate(nav_items):
             btn = QPushButton(text, bar)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setProperty("studioNav", True)
             btn.setProperty("active", idx == 0)
+            btn.setIconSize(QSize(16, 16))
+            btn.setIcon(
+                build_nav_icon(
+                    icon_name,
+                    STUDIO_THEME.text_primary if idx == 0 else STUDIO_THEME.text_muted,
+                    size=16,
+                )
+            )
             btn.clicked.connect(lambda _c=False, i=idx: self.select_page(i))
             layout.addWidget(btn)
+            self._nav_icon_names.append(icon_name)
             self._nav_buttons.append(btn)
 
         layout.addStretch(1)
 
-        # 底部实时服务状态坞
+        # 底部纯白悬浮实时状态坞
         dock = QFrame(bar)
         dock.setObjectName("SidebarDock")
         dock_layout = QVBoxLayout(dock)
-        dock_layout.setContentsMargins(12, 11, 12, 11)
-        dock_layout.setSpacing(7)
+        dock_layout.setContentsMargins(13, 12, 13, 12)
+        dock_layout.setSpacing(8)
 
         asr_row = QHBoxLayout()
         asr_row.setSpacing(7)
-        self._dock_asr_dot = _StatusDot("#10B981", dock)
-        self._dock_asr_lbl = QLabel("识别：本地 SenseVoice", dock)
+        self._dock_asr_dot = _StatusDot(STUDIO_THEME.emerald, dock)
+        self._dock_asr_lbl = QLabel("识别 · 本地 SenseVoice", dock)
         self._dock_asr_lbl.setFont(make_font(8))
-        self._dock_asr_lbl.setStyleSheet("color: #CBD5E1; background: transparent;")
+        self._dock_asr_lbl.setStyleSheet(f"color: {STUDIO_THEME.text_secondary}; background: transparent;")
         asr_row.addWidget(self._dock_asr_dot)
         asr_row.addWidget(self._dock_asr_lbl, 1)
         dock_layout.addLayout(asr_row)
 
         llm_row = QHBoxLayout()
         llm_row.setSpacing(7)
-        self._dock_llm_dot = _StatusDot("#60A5FA", dock)
-        self._dock_llm_lbl = QLabel("排版：本地 Ollama", dock)
+        self._dock_llm_dot = _StatusDot(STUDIO_THEME.accent, dock)
+        self._dock_llm_lbl = QLabel("排版 · 本地 Ollama", dock)
         self._dock_llm_lbl.setFont(make_font(8))
-        self._dock_llm_lbl.setStyleSheet("color: #CBD5E1; background: transparent;")
+        self._dock_llm_lbl.setStyleSheet(f"color: {STUDIO_THEME.text_secondary}; background: transparent;")
         llm_row.addWidget(self._dock_llm_dot)
         llm_row.addWidget(self._dock_llm_lbl, 1)
         dock_layout.addLayout(llm_row)
 
-        self._dock_hk_lbl = QLabel("热键：Ctrl + Space", dock)
+        self._dock_hk_lbl = QLabel("热键  Ctrl + Space", dock)
         self._dock_hk_lbl.setFont(make_mono_font(8, bold=True))
-        self._dock_hk_lbl.setStyleSheet("color: #93C5FD; background: transparent;")
+        self._dock_hk_lbl.setStyleSheet(f"color: {STUDIO_THEME.text_primary}; background: transparent;")
         dock_layout.addWidget(self._dock_hk_lbl)
 
         self._dock_pause_btn = QPushButton("暂停全局热键", dock)
@@ -685,10 +883,10 @@ class StudioMainWindow(QMainWindow):
     def _build_footer_bar(self) -> QFrame:
         bar = QFrame(self)
         bar.setObjectName("StudioToastBar")
-        bar.setFixedHeight(56)
+        bar.setFixedHeight(58)
         row = QHBoxLayout(bar)
-        row.setContentsMargins(24, 10, 24, 10)
-        row.setSpacing(10)
+        row.setContentsMargins(34, 10, 34, 10)
+        row.setSpacing(12)
 
         self._toast_label = QLabel("按住 Ctrl + Space 说话，松手自动排版上屏", bar)
         self._toast_label.setFont(make_font(9))
@@ -696,10 +894,10 @@ class StudioMainWindow(QMainWindow):
         self._toast_label.setStyleSheet(f"color: {STUDIO_THEME.text_muted}; background: transparent;")
         row.addWidget(self._toast_label, 1)
 
-        save_btn = QPushButton("保存全部设置", bar)
+        save_btn = QPushButton("保存设置", bar)
         save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         save_btn.setProperty("variant", "primary")
-        save_btn.setMinimumWidth(116)
+        save_btn.setMinimumWidth(104)
         save_btn.clicked.connect(self._on_save_all)
         row.addWidget(save_btn)
         return bar
@@ -712,15 +910,15 @@ class StudioMainWindow(QMainWindow):
         inner = QWidget(scroll)
         inner.setObjectName("StudioPageContainer")
         vbox = QVBoxLayout(inner)
-        vbox.setContentsMargins(28, 22, 28, 24)
-        vbox.setSpacing(16)
+        vbox.setContentsMargins(34, 26, 34, 28)
+        vbox.setSpacing(20)
 
         header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 2)
-        header.setSpacing(12)
+        header.setContentsMargins(0, 0, 0, 4)
+        header.setSpacing(14)
         t_col = QVBoxLayout()
         t_col.setContentsMargins(0, 0, 0, 0)
-        t_col.setSpacing(3)
+        t_col.setSpacing(4)
         t_lbl = QLabel(title, inner)
         t_lbl.setProperty("pageTitle", True)
         s_lbl = QLabel(subtitle, inner)
@@ -736,99 +934,135 @@ class StudioMainWindow(QMainWindow):
         return scroll, vbox, header
 
     # ------------------------------------------------------------------
-    # Page 0: 工作台首页（Dashboard）
+    # Page 0: 工作台首页（极简声学工作室 + 实时延迟趋势图）
     # ------------------------------------------------------------------
     def _build_page_dashboard(self) -> QWidget:
-        page, layout, header = self._make_scroll_page(
-            "工作台首页",
-            "一站式掌握快捷键、声学测速、实时耗时拆解与一键模式切换",
-        )
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
-        # 右上角当前热键徽标
-        self._dash_hk_badge = QLabel("Ctrl + Space", page)
-        self._dash_hk_badge.setProperty("keycap", True)
-        header.addWidget(self._dash_hk_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        inner = QWidget(scroll)
+        inner.setObjectName("StudioPageContainer")
+        layout = QVBoxLayout(inner)
+        layout.setContentsMargins(34, 20, 34, 24)
+        layout.setSpacing(15)
 
-        # 1. 顶部一键引擎速切条
-        quick_card = _Card(parent=page)
-        quick_card.body.setContentsMargins(16, 12, 16, 12)
-        q_row = QHBoxLayout()
-        q_row.setSpacing(10)
-        self._dash_pipeline_lbl = QLabel("当前链路：本地 SenseVoice  →  本地 Ollama (qwen2.5:3b)", quick_card)
-        self._dash_pipeline_lbl.setFont(make_font(10, bold=True))
+        # 顶部极简标题栏：左侧主标题 + 当前链路副标，右侧分段引擎速切 + 键帽
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 2)
+        header.setSpacing(14)
+
+        t_col = QVBoxLayout()
+        t_col.setContentsMargins(0, 0, 0, 0)
+        t_col.setSpacing(4)
+        t_lbl = QLabel("工作台", inner)
+        t_lbl.setProperty("pageTitle", True)
+        self._dash_pipeline_lbl = QLabel("本地 SenseVoice  →  本地 Ollama (qwen2.5:3b)", inner)
+        self._dash_pipeline_lbl.setProperty("pageSubtitle", True)
         self._dash_pipeline_lbl.setWordWrap(True)
         self._dash_pipeline_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        q_row.addWidget(self._dash_pipeline_lbl, 1)
+        t_col.addWidget(t_lbl)
+        t_col.addWidget(self._dash_pipeline_lbl)
+        header.addLayout(t_col, 1)
 
-        self._quick_local_btn = QPushButton("本地离线", quick_card)
-        self._quick_local_btn.setProperty("presetChip", True)
+        seg = QFrame(inner)
+        seg.setProperty("segmentTrack", True)
+        seg_row = QHBoxLayout(seg)
+        seg_row.setContentsMargins(3, 3, 3, 3)
+        seg_row.setSpacing(2)
+
+        self._quick_local_btn = QPushButton("本地", seg)
+        self._quick_local_btn.setProperty("segmentBtn", True)
         self._quick_local_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._quick_local_btn.clicked.connect(lambda: self._quick_switch_mode("local_ollama"))
 
-        self._quick_cloud_btn = QPushButton("云端 API", quick_card)
-        self._quick_cloud_btn.setProperty("presetChip", True)
+        self._quick_cloud_btn = QPushButton("云端 API", seg)
+        self._quick_cloud_btn.setProperty("segmentBtn", True)
         self._quick_cloud_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._quick_cloud_btn.clicked.connect(self._quick_switch_cloud)
 
-        self._quick_rules_btn = QPushButton("极速规则", quick_card)
-        self._quick_rules_btn.setProperty("presetChip", True)
+        self._quick_rules_btn = QPushButton("极速规则", seg)
+        self._quick_rules_btn.setProperty("segmentBtn", True)
         self._quick_rules_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._quick_rules_btn.clicked.connect(lambda: self._quick_switch_mode("offline_rules"))
 
         for btn in (self._quick_local_btn, self._quick_cloud_btn, self._quick_rules_btn):
-            q_row.addWidget(btn)
-        quick_card.body.addLayout(q_row)
-        layout.addWidget(quick_card)
+            seg_row.addWidget(btn)
+        header.addWidget(seg, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        # 2. 核心视觉焦点：内置「试说测速台」
-        bench_card = _Card(
-            "内置试说测速台",
-            "无需切出窗口，直接点击试说一句，立即对比识别原稿、AI 排版效果与毫秒级耗时拆解（不会触发全局粘贴）",
-            parent=page,
-        )
+        self._dash_hk_badge = QLabel("Ctrl + Space", inner)
+        self._dash_hk_badge.setProperty("keycap", True)
+        header.addWidget(self._dash_hk_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(header)
 
-        # 深色声学控制台条
-        console = QFrame(bench_card)
-        console.setProperty("heroConsole", True)
-        c_row = QHBoxLayout(console)
-        c_row.setContentsMargins(16, 12, 16, 12)
+        # 1. 核心视觉焦点：声学试说台
+        bench_card = _Card(parent=inner)
+        bench_card.body.setContentsMargins(20, 15, 20, 15)
+        bench_card.body.setSpacing(11)
+        b_head = QHBoxLayout()
+        b_head.setContentsMargins(0, 0, 0, 0)
+        b_head.setSpacing(8)
+        b_title = QLabel("声学试说台", bench_card)
+        b_title.setProperty("cardTitle", True)
+        b_head.addWidget(b_title)
+        b_head.addStretch(1)
+
+        self._bench_fix_btn = QPushButton("+ 纠错入库", bench_card)
+        self._bench_fix_btn.setProperty("variant", "ghost")
+        self._bench_fix_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._bench_fix_btn.clicked.connect(lambda: self._open_quick_correction(self._bench_last_raw))
+
+        self._bench_copy_btn = QPushButton("复制结果", bench_card)
+        self._bench_copy_btn.setProperty("variant", "softPrimary")
+        self._bench_copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._bench_copy_btn.clicked.connect(lambda: self._copy_text(self._bench_last_final, "已复制试说排版稿"))
+        b_head.addWidget(self._bench_fix_btn)
+        b_head.addWidget(self._bench_copy_btn)
+        bench_card.body.addLayout(b_head)
+
+        # 轻盈声学操控台（录音时自然切换黑曜石高对比舞台）
+        self._bench_console = QFrame(bench_card)
+        self._bench_console.setProperty("heroConsole", True)
+        self._bench_console.setProperty("recording", False)
+        c_row = QHBoxLayout(self._bench_console)
+        c_row.setContentsMargins(14, 11, 16, 11)
         c_row.setSpacing(14)
 
-        self._bench_btn = QPushButton("开始试说测试", console)
+        self._bench_btn = QPushButton("开始试说", self._bench_console)
         self._bench_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._bench_btn.setProperty("variant", "emerald")
-        self._bench_btn.setMinimumWidth(142)
-        self._bench_btn.setMinimumHeight(38)
+        self._bench_btn.setMinimumWidth(116)
+        self._bench_btn.setMinimumHeight(36)
         self._bench_btn.clicked.connect(self.bench_record_toggled.emit)
         c_row.addWidget(self._bench_btn)
 
-        self._bench_meter = _AcousticMeterWidget(console)
+        self._bench_meter = _AcousticMeterWidget(self._bench_console)
         c_row.addWidget(self._bench_meter, 1)
 
-        self._bench_status_lbl = QLabel("待机就绪", console)
-        self._bench_status_lbl.setFont(make_font(9, bold=True))
-        self._bench_status_lbl.setStyleSheet("color: #94A3B8; background: transparent;")
-        self._bench_status_lbl.setMinimumWidth(110)
+        self._bench_status_lbl = QLabel("待机就绪", self._bench_console)
+        self._bench_status_lbl.setFont(make_mono_font(8, bold=True))
+        self._bench_status_lbl.setStyleSheet(f"color: {STUDIO_THEME.text_muted}; background: transparent;")
+        self._bench_status_lbl.setMinimumWidth(92)
         self._bench_status_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         c_row.addWidget(self._bench_status_lbl)
-        bench_card.body.addWidget(console)
+        bench_card.body.addWidget(self._bench_console)
 
-        # 测速台左右对照框
+        # 左右对照框（原稿陶瓷浅底 vs 排版稿纯白左钴蓝竖条）
         cmp_row = QHBoxLayout()
         cmp_row.setSpacing(12)
 
         raw_box = QFrame(bench_card)
         raw_box.setProperty("rawBox", True)
         rl = QVBoxLayout(raw_box)
-        rl.setContentsMargins(12, 10, 12, 10)
+        rl.setContentsMargins(14, 11, 14, 11)
         rl.setSpacing(5)
-        rt = QLabel("原始语音识别稿", raw_box)
+        rt = QLabel("语音原稿", raw_box)
         rt.setFont(make_font(8, bold=True))
         rt.setStyleSheet(f"color: {STUDIO_THEME.text_muted}; background: transparent;")
-        self._bench_raw_lbl = QLabel("点击上方「开始试说测试」说一句话，这里将显示本地/云端原始转写结果。", raw_box)
+        self._bench_raw_lbl = QLabel("点击「开始试说」直接说话，无需切窗即可实时对比原稿与排版效果。", raw_box)
         self._bench_raw_lbl.setWordWrap(True)
         self._bench_raw_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self._bench_raw_lbl.setMinimumHeight(48)
+        self._bench_raw_lbl.setMinimumHeight(42)
         self._bench_raw_lbl.setStyleSheet(f"color: {STUDIO_THEME.text_secondary}; background: transparent;")
         self._bench_raw_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         rl.addWidget(rt)
@@ -837,15 +1071,15 @@ class StudioMainWindow(QMainWindow):
         pol_box = QFrame(bench_card)
         pol_box.setProperty("polishedBox", True)
         pl = QVBoxLayout(pol_box)
-        pl.setContentsMargins(12, 10, 12, 10)
+        pl.setContentsMargins(14, 11, 14, 11)
         pl.setSpacing(5)
-        pt = QLabel("AI 润色排版稿", pol_box)
+        pt = QLabel("排版结果", pol_box)
         pt.setFont(make_font(8, bold=True))
         pt.setStyleSheet(f"color: {STUDIO_THEME.accent}; background: transparent;")
-        self._bench_final_lbl = QLabel("去除语气词、自动纠错并整理分点后的最终上屏文本将显示在这里。", pol_box)
+        self._bench_final_lbl = QLabel("自动去口头禅、纠同音错字并整理分点后的文本将呈现在这里。", pol_box)
         self._bench_final_lbl.setWordWrap(True)
         self._bench_final_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self._bench_final_lbl.setMinimumHeight(48)
+        self._bench_final_lbl.setMinimumHeight(42)
         self._bench_final_lbl.setStyleSheet(f"color: {STUDIO_THEME.text_primary}; background: transparent;")
         self._bench_final_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         pl.addWidget(pt)
@@ -855,77 +1089,116 @@ class StudioMainWindow(QMainWindow):
         cmp_row.addWidget(pol_box, 1)
         bench_card.body.addLayout(cmp_row)
 
-        # 耗时拆解条 + 快捷按钮
-        timing_row = QHBoxLayout()
-        timing_row.setSpacing(12)
-        t_left = QVBoxLayout()
-        t_left.setSpacing(5)
-        self._bench_timing_lbl = QLabel("耗时拆解：等待试说…（绿 = 语音识别，蓝 = AI 排版）", bench_card)
+        # 6px 极简比例拆分条 + 耗时文字
+        t_col_bar = QVBoxLayout()
+        t_col_bar.setSpacing(6)
+        self._bench_timing_lbl = QLabel("等待试说…  翡翠青 = 语音识别，钴蓝 = AI 排版", bench_card)
         self._bench_timing_lbl.setFont(make_mono_font(8))
         self._bench_timing_lbl.setWordWrap(True)
         self._bench_timing_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self._bench_timing_lbl.setStyleSheet(f"color: {STUDIO_THEME.text_secondary}; background: transparent;")
+        self._bench_timing_lbl.setStyleSheet(f"color: {STUDIO_THEME.text_muted}; background: transparent;")
         self._bench_bar = _LatencyBreakdownBar(bench_card)
-        t_left.addWidget(self._bench_timing_lbl)
-        t_left.addWidget(self._bench_bar)
-        timing_row.addLayout(t_left, 1)
-
-        self._bench_fix_btn = QPushButton("发现错字？一键加纠错", bench_card)
-        self._bench_fix_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._bench_fix_btn.clicked.connect(lambda: self._open_quick_correction(self._bench_last_raw))
-        self._bench_copy_btn = QPushButton("复制排版稿", bench_card)
-        self._bench_copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._bench_copy_btn.setProperty("variant", "softPrimary")
-        self._bench_copy_btn.clicked.connect(lambda: self._copy_text(self._bench_last_final, "已复制试说排版稿"))
-        timing_row.addWidget(self._bench_fix_btn)
-        timing_row.addWidget(self._bench_copy_btn)
-        bench_card.body.addLayout(timing_row)
+        t_col_bar.addWidget(self._bench_timing_lbl)
+        t_col_bar.addWidget(self._bench_bar)
+        bench_card.body.addLayout(t_col_bar)
         layout.addWidget(bench_card)
 
-        # 3. 3 列效率统计条
-        stat_row = QHBoxLayout()
-        stat_row.setSpacing(12)
-        self._stat_count_val = self._make_stat_tile(stat_row, "累计语音上屏", "0 次", "本地历史记录统计", page)
-        self._stat_asr_val = self._make_stat_tile(stat_row, "平均语音识别耗时", "-- ms", "目标 < 250 ms", page)
-        self._stat_polish_val = self._make_stat_tile(stat_row, "平均排版润色耗时", "-- ms", "已启用 KV 缓存与短句直出", page)
-        layout.addLayout(stat_row)
+        # 2. 统一数据洞察卡：极简无框 3 列核心指标 + 16 句响应趋势堆叠柱状图
+        telemetry_card = _Card(parent=inner)
+        telemetry_card.body.setContentsMargins(20, 15, 20, 14)
+        telemetry_card.body.setSpacing(11)
 
-        # 4. 最近 3 条记录预览
-        recent_card = _Card(parent=page)
+        kpi_row = QHBoxLayout()
+        kpi_row.setContentsMargins(0, 0, 0, 0)
+        kpi_row.setSpacing(0)
+        self._stat_count_val = self._make_editorial_metric(kpi_row, "累计语音上屏", "0 次", "本地历史统计", telemetry_card, add_divider=True)
+        self._stat_asr_val = self._make_editorial_metric(kpi_row, "平均语音识别", "-- ms", "本地 / 云端 ASR", telemetry_card, add_divider=True)
+        self._stat_polish_val = self._make_editorial_metric(kpi_row, "平均排版润色", "-- ms", "短句直出 + 缓存加速", telemetry_card, add_divider=False)
+        telemetry_card.body.addLayout(kpi_row)
+
+        h_div = QFrame(telemetry_card)
+        h_div.setFixedHeight(1)
+        h_div.setStyleSheet("background-color: #F0F2F5; border: none;")
+        telemetry_card.body.addWidget(h_div)
+
+        chart_head = QHBoxLayout()
+        chart_head.setContentsMargins(0, 0, 0, 0)
+        chart_head.setSpacing(12)
+        c_title = QLabel("近期响应速度趋势", telemetry_card)
+        c_title.setFont(make_font(9, bold=True))
+        c_title.setStyleSheet(f"color: {STUDIO_THEME.text_primary}; background: transparent;")
+        chart_head.addWidget(c_title)
+
+        self._chart_hover_lbl = QLabel("", telemetry_card)
+        self._chart_hover_lbl.setFont(make_mono_font(8))
+        self._chart_hover_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._chart_hover_lbl.setStyleSheet(f"color: {STUDIO_THEME.text_secondary}; background: transparent;")
+        chart_head.addWidget(self._chart_hover_lbl, 1)
+
+        leg_asr_dot = _StatusDot(STUDIO_THEME.emerald, telemetry_card)
+        leg_asr_lbl = QLabel("识别", telemetry_card)
+        leg_asr_lbl.setFont(make_font(8))
+        leg_asr_lbl.setStyleSheet(f"color: {STUDIO_THEME.text_muted}; background: transparent;")
+        leg_pol_dot = _StatusDot(STUDIO_THEME.accent, telemetry_card)
+        leg_pol_lbl = QLabel("排版", telemetry_card)
+        leg_pol_lbl.setFont(make_font(8))
+        leg_pol_lbl.setStyleSheet(f"color: {STUDIO_THEME.text_muted}; background: transparent;")
+        chart_head.addWidget(leg_asr_dot)
+        chart_head.addWidget(leg_asr_lbl)
+        chart_head.addSpacing(4)
+        chart_head.addWidget(leg_pol_dot)
+        chart_head.addWidget(leg_pol_lbl)
+        telemetry_card.body.addLayout(chart_head)
+
+        self._latency_chart = _LatencyChartWidget(telemetry_card)
+        self._latency_chart.hover_changed.connect(self._chart_hover_lbl.setText)
+        telemetry_card.body.addWidget(self._latency_chart)
+        layout.addWidget(telemetry_card)
+
+        # 3. 极简无框分隔线最近记录列表
         rc_head = QHBoxLayout()
-        rc_title = QLabel("最近上屏记录", recent_card)
+        rc_head.setContentsMargins(2, 2, 2, 0)
+        rc_title = QLabel("最近上屏", inner)
         rc_title.setProperty("cardTitle", True)
-        rc_all_btn = QPushButton("查看全部历史", recent_card)
+        rc_all_btn = QPushButton("全部历史", inner)
         rc_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        rc_all_btn.setProperty("variant", "softPrimary")
+        rc_all_btn.setProperty("variant", "ghost")
         rc_all_btn.clicked.connect(lambda: self.select_page(5))
         rc_head.addWidget(rc_title)
         rc_head.addStretch(1)
         rc_head.addWidget(rc_all_btn)
-        recent_card.body.addLayout(rc_head)
+        layout.addLayout(rc_head)
 
-        self._recent_container = QWidget(recent_card)
+        self._recent_container = QWidget(inner)
         self._recent_layout = QVBoxLayout(self._recent_container)
         self._recent_layout.setContentsMargins(0, 0, 0, 0)
-        self._recent_layout.setSpacing(8)
-        recent_card.body.addWidget(self._recent_container)
-        layout.addWidget(recent_card)
+        self._recent_layout.setSpacing(0)
+        layout.addWidget(self._recent_container)
 
         layout.addStretch(1)
-        return page
+        scroll.setWidget(inner)
+        return scroll
 
-    def _make_stat_tile(self, parent_row: QHBoxLayout, label: str, value: str, sub: str, parent: QWidget) -> QLabel:
-        tile = QFrame(parent)
-        tile.setProperty("statTile", True)
-        vl = QVBoxLayout(tile)
-        vl.setContentsMargins(16, 13, 16, 13)
+    def _make_editorial_metric(
+        self,
+        parent_row: QHBoxLayout,
+        label: str,
+        value: str,
+        sub: str,
+        parent: QWidget,
+        *,
+        add_divider: bool,
+    ) -> QLabel:
+        box = QWidget(parent)
+        vl = QVBoxLayout(box)
+        vl.setContentsMargins(6 if not add_divider else 2, 2, 16, 2)
         vl.setSpacing(3)
-        l_lbl = QLabel(label, tile)
+        l_lbl = QLabel(label, box)
         l_lbl.setProperty("hintText", True)
-        v_lbl = QLabel(value, tile)
-        v_lbl.setFont(make_mono_font(15, bold=True))
+        v_lbl = QLabel(value, box)
+        v_lbl.setFont(make_display_font(20, letter_spacing=-0.4))
         v_lbl.setStyleSheet(f"color: {STUDIO_THEME.text_primary}; background: transparent;")
-        s_lbl = QLabel(sub, tile)
+        s_lbl = QLabel(sub, box)
         s_lbl.setFont(make_font(8))
         s_lbl.setWordWrap(True)
         s_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -933,7 +1206,13 @@ class StudioMainWindow(QMainWindow):
         vl.addWidget(l_lbl)
         vl.addWidget(v_lbl)
         vl.addWidget(s_lbl)
-        parent_row.addWidget(tile, 1)
+        parent_row.addWidget(box, 1)
+        if add_divider:
+            vdiv = QFrame(parent)
+            vdiv.setFixedWidth(1)
+            vdiv.setStyleSheet("background-color: #F0F2F5; border: none; margin-top: 6px; margin-bottom: 6px;")
+            parent_row.addWidget(vdiv)
+            parent_row.addSpacing(16)
         return v_lbl
 
     # ------------------------------------------------------------------
@@ -1480,16 +1759,18 @@ class StudioMainWindow(QMainWindow):
     def set_bench_recording(self, recording: bool, status_text: str = "") -> None:
         self._bench_recording = bool(recording)
         self._bench_meter.set_recording(self._bench_recording)
+        self._bench_console.setProperty("recording", self._bench_recording)
+        _refresh_style(self._bench_console)
         if self._bench_recording:
-            self._bench_btn.setText("停止并查看耗时")
+            self._bench_btn.setText("停止并测速")
             self._bench_btn.setProperty("variant", "danger")
             self._bench_status_lbl.setText(status_text or "正在收音…")
-            self._bench_status_lbl.setStyleSheet("color: #34D399; background: transparent;")
+            self._bench_status_lbl.setStyleSheet("color: #5EEAD4; background: transparent;")
         else:
-            self._bench_btn.setText("开始试说测试")
+            self._bench_btn.setText("开始试说")
             self._bench_btn.setProperty("variant", "emerald")
             self._bench_status_lbl.setText(status_text or "待机就绪")
-            self._bench_status_lbl.setStyleSheet("color: #94A3B8; background: transparent;")
+            self._bench_status_lbl.setStyleSheet(f"color: {STUDIO_THEME.text_muted}; background: transparent;")
         _refresh_style(self._bench_btn)
 
     def set_bench_result(
@@ -1510,11 +1791,11 @@ class StudioMainWindow(QMainWindow):
         total = max(0, int(asr_ms)) + max(0, int(polish_ms))
         note = f"  |  {fallback_note}" if fallback_note else ""
         self._bench_timing_lbl.setText(
-            f"总耗时 {total} ms  =  识别 {asr_ms} ms（{_asr_display_name(asr_engine)}）"
-            f" + 排版 {polish_ms} ms（{_engine_display_name(polish_engine)}）{note}"
+            f"总耗时 {total} ms  =  识别 {asr_ms} ms（{_short_badge_name(_asr_display_name(asr_engine))}）"
+            f" + 排版 {polish_ms} ms（{_short_badge_name(_engine_display_name(polish_engine))}）{note}"
         )
-        self._bench_status_lbl.setText(f"完成 · {total}ms")
-        self._bench_status_lbl.setStyleSheet("color: #34D399; background: transparent;")
+        self._bench_status_lbl.setText(f"完成 {total}ms")
+        self._bench_status_lbl.setStyleSheet(f"color: {STUDIO_THEME.emerald_text}; background: transparent;")
 
     def set_ollama_status(self, ok: bool, message: str) -> None:
         self.set_llm_test_status("local_ollama", ok, message)
@@ -1549,7 +1830,16 @@ class StudioMainWindow(QMainWindow):
             return
         self._stack.setCurrentIndex(index)
         for idx, btn in enumerate(self._nav_buttons):
-            btn.setProperty("active", idx == index)
+            is_active = idx == index
+            btn.setProperty("active", is_active)
+            if idx < len(self._nav_icon_names):
+                btn.setIcon(
+                    build_nav_icon(
+                        self._nav_icon_names[idx],
+                        STUDIO_THEME.text_primary if is_active else STUDIO_THEME.text_muted,
+                        size=16,
+                    )
+                )
             _refresh_style(btn)
 
     def prepare_quit(self) -> None:
@@ -1908,9 +2198,10 @@ class StudioMainWindow(QMainWindow):
         else:
             llm_label = "极速离线规则"
 
-        self._dock_asr_lbl.setText(f"识别：{asr_label.split('（')[0]}")
-        self._dock_llm_lbl.setText(f"排版：{llm_preset.name.split('（')[0]}")
-        self._dash_pipeline_lbl.setText(f"当前链路：{asr_label}  →  {llm_label}")
+        self._dock_asr_lbl.setText(f"识别 · {_short_badge_name(asr_label)}")
+        self._dock_llm_lbl.setText(f"排版 · {_short_badge_name(llm_preset.name)}")
+        self._dock_hk_lbl.setText(f"热键  {hk_txt}")
+        self._dash_pipeline_lbl.setText(f"{asr_label.split('（')[0]}  →  {llm_label}")
 
         is_ol = llm_preset.engine_type == PolishEngine.LOCAL_OLLAMA.value
         is_cloud = llm_preset.engine_type == PolishEngine.DEEPSEEK_API.value
@@ -1960,9 +2251,11 @@ class StudioMainWindow(QMainWindow):
             self._stat_asr_val.setText("-- ms")
             self._stat_polish_val.setText("-- ms")
 
+        self._latency_chart.set_records(recs)
+
         _clear_layout(self._recent_layout)
         if not recs:
-            empty = QLabel("还没有历史语音记录，按住全局热键或点击上方「开始试说测试」立即体验。", self._recent_container)
+            empty = QLabel("还没有历史语音记录，按住全局热键或点击上方「开始试说」立即体验。", self._recent_container)
             empty.setProperty("hintText", True)
             empty.setWordWrap(True)
             empty.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -1971,10 +2264,10 @@ class StudioMainWindow(QMainWindow):
 
         for rec in recs[:3]:
             row_frame = QFrame(self._recent_container)
-            row_frame.setProperty("rawBox", True)
+            row_frame.setProperty("recentRow", True)
             rl = QHBoxLayout(row_frame)
-            rl.setContentsMargins(12, 9, 12, 9)
-            rl.setSpacing(10)
+            rl.setContentsMargins(4, 10, 4, 10)
+            rl.setSpacing(12)
 
             snippet = rec.final_text.replace("\n", " ")
             if len(snippet) > 48:
@@ -1986,12 +2279,13 @@ class StudioMainWindow(QMainWindow):
             txt.setStyleSheet(f"color: {STUDIO_THEME.text_primary}; background: transparent;")
             rl.addWidget(txt, 1)
 
-            meta = QLabel(f"识别 {rec.asr_ms}ms · 排版 {rec.polish_ms}ms", row_frame)
+            meta = QLabel(f"{rec.asr_ms} + {rec.polish_ms} ms", row_frame)
             meta.setFont(make_mono_font(8))
             meta.setStyleSheet(f"color: {STUDIO_THEME.text_muted}; background: transparent;")
             rl.addWidget(meta)
 
             cp_btn = QPushButton("复制", row_frame)
+            cp_btn.setProperty("variant", "ghost")
             cp_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             cp_btn.clicked.connect(lambda _c=False, t=rec.final_text: self._copy_text(t, "已复制排版稿"))
             rl.addWidget(cp_btn)

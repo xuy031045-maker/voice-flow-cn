@@ -92,13 +92,23 @@ def run_diagnostics() -> int:
 
 def run_gui(open_window: bool | None = None) -> int:
     """启动 Qt 桌面工作台应用（默认直接展示主界面，点关闭最小化到托盘）。"""
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("VoiceFlowCN.Studio.2")
+        except Exception:
+            pass
+
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     from .controller import VoiceFlowController
+    from .ui_icons import build_app_icon
+    from .ui_theme import make_font
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("Voice Flow CN Studio")
+    app.setWindowIcon(build_app_icon())
+    app.setFont(make_font(10))
 
     acquired, _mutex = acquire_single_instance_mutex()
     if not acquired:

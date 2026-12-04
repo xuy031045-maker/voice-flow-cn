@@ -29,7 +29,6 @@ from .types import (
     TranscriptRecord,
 )
 from .ui_capsule import FloatingCapsule
-from .ui_settings import SettingsWindow
 from .ui_studio import StudioMainWindow
 from .ui_tray import VoiceTrayIcon
 
@@ -97,7 +96,6 @@ class VoiceFlowController(QObject):
         self.capsule = FloatingCapsule()
         self.tray = VoiceTrayIcon()
         self.studio_window: Optional[StudioMainWindow] = None
-        self.settings_window: Optional[SettingsWindow] = None
 
         self._connect_signals()
 
@@ -159,8 +157,6 @@ class VoiceFlowController(QObject):
             if self.studio_window is not None:
                 self.studio_window.prepare_quit()
                 self.studio_window.close()
-            if self.settings_window is not None:
-                self.settings_window.close()
         except Exception:
             pass
         self.quit_requested.emit()
@@ -511,30 +507,9 @@ class VoiceFlowController(QObject):
             )
 
     def open_settings(self, tab_index: int = 0) -> None:
-        """保留 v1 经典设置对话框入口，确保既有调用与单测完全兼容。"""
-        if self.settings_window is None:
-            self.settings_window = SettingsWindow()
-            self.settings_window.config_saved.connect(self._handle_config_saved)
-            self.settings_window.hotwords_saved.connect(self._handle_hotwords_saved)
-            self.settings_window.test_ollama_requested.connect(self._handle_test_ollama)
-            self.settings_window.test_api_requested.connect(self._handle_test_api)
-            self.settings_window.clear_history_requested.connect(self._handle_clear_history)
-            self.settings_window.refresh_history_requested.connect(self._refresh_all_history_views)
-            self.settings_window.record_hotkey_requested.connect(self._handle_record_hotkey_requested)
-            self.settings_window.record_hotkey_cancelled.connect(self._handle_cancel_hotkey_recording)
-
-        self.settings_window.load_state(
-            config=self.config,
-            hotwords=self.dictionary.get_hotwords(),
-            exact_replacements=self.dictionary.get_exact_replacements(),
-            pinyin_replacements=self.dictionary.get_pinyin_replacements(),
-            history_records=self.history.list_recent(limit=50),
-            audio_devices=list_input_devices(),
-        )
-        self.settings_window.select_tab(tab_index)
-        self.settings_window.show()
-        self.settings_window.raise_()
-        self.settings_window.activateWindow()
+        """兼容旧调用入口：映射到新版 Studio 工作台对应功能页。"""
+        page_map = {0: 3, 1: 2, 2: 4, 3: 5}
+        self.open_studio(page_index=page_map.get(tab_index, 0))
 
     def _handle_config_saved(self, new_config: AppConfig) -> None:
         new_config.sync_active_api_from_provider()
@@ -642,14 +617,10 @@ class VoiceFlowController(QObject):
     def _handle_hotkey_captured(self, keys: list[str]) -> None:
         if self.studio_window is not None:
             self.studio_window.set_captured_hotkey(keys)
-        if self.settings_window is not None:
-            self.settings_window.set_captured_hotkey(keys)
 
     def _handle_hotkey_record_cancelled(self) -> None:
         if self.studio_window is not None:
             self.studio_window.cancel_hotkey_recording(emit_cancel=False)
-        if self.settings_window is not None:
-            self.settings_window.cancel_hotkey_recording(emit_cancel=False)
 
     def _handle_test_ollama(self, draft_config: AppConfig) -> None:
         def _run() -> None:
@@ -662,8 +633,6 @@ class VoiceFlowController(QObject):
     def _handle_ollama_test_done(self, ok: bool, msg: str) -> None:
         if self.studio_window is not None:
             self.studio_window.set_ollama_status(ok, msg)
-        if self.settings_window is not None:
-            self.settings_window.set_ollama_status(ok, msg)
 
     def _handle_test_api(self, draft_config: AppConfig) -> None:
         def _run() -> None:
@@ -674,8 +643,8 @@ class VoiceFlowController(QObject):
         threading.Thread(target=_run, daemon=True).start()
 
     def _handle_api_test_done(self, ok: bool, msg: str) -> None:
-        if self.settings_window is not None:
-            self.settings_window.set_api_status(ok, msg)
+        if self.studio_window is not None:
+            self.studio_window.set_llm_test_status(self.config.active_llm_provider, ok, msg)
 
     def _handle_test_llm_provider(self, provider_id: str, cred: ProviderCredential) -> None:
         def _run() -> None:
@@ -707,5 +676,3 @@ class VoiceFlowController(QObject):
         recs = self.history.list_recent(limit=80)
         if self.studio_window is not None:
             self.studio_window.update_history(recs)
-        if self.settings_window is not None and self.settings_window.isVisible():
-            self.settings_window.update_history(recs[:50])
