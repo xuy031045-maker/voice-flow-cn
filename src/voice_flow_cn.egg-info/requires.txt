@@ -1,0 +1,10 @@
+sherpa-onnx
+sounddevice
+numpy
+scipy
+PySide6-Essentials
+httpx
+pypinyin
+
+[dev]
+pytest

@@ -1,0 +1,28 @@
+[project]
+name = "voice-flow-cn"
+version = "0.1.0"
+description = "开源免费中文实时语音输入与 AI 需求排版工具（Windows）"
+requires-python = ">=3.11"
+dependencies = [
+    "sherpa-onnx",
+    "sounddevice",
+    "numpy",
+    "scipy",
+    "PySide6-Essentials",
+    "httpx",
+    "pypinyin",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
